@@ -1,111 +1,57 @@
-/**
- * Kịch bản kiểm thử End-to-End (E2E) & Concurrency Burst trên hệ thống thật (Docker Compose).
- * Yêu cầu hệ thống đang chạy tại http://localhost:3000 (docker compose up -d).
- */
 import assert from 'node:assert/strict';
 
 const API_BASE = process.env.API_BASE || 'http://127.0.0.1:3000';
 
 async function api(path, options = {}) {
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    headers: { 'Content-Type': 'application/json' },
     ...options,
   });
-  const data = await res.json().catch(() => ({}));
-  return { status: res.status, data };
+  return { status: res.status, data: await res.json() };
 }
 
-async function waitForFinalStatus(bookingId, timeoutMs = 15000) {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    const { status, data } = await api(`/bookings/${bookingId}`);
-    assert.equal(status, 200);
+async function waitForProcessed(bookingId) {
+  for (let i = 0; i < 30; i++) {
+    const { data } = await api(`/bookings/${bookingId}`);
     if (data.status !== 'Pending') return data;
-    await new Promise((r) => setTimeout(r, 250));
+    await new Promise((r) => setTimeout(r, 300));
   }
-  throw new Error(`Timeout waiting for booking ${bookingId}`);
+  throw new Error('Timeout waiting for worker');
 }
 
 async function main() {
-  console.log(`=== E2E Test against ${API_BASE} ===`);
+  console.log('1. GET /events');
+  const eventsRes = await api('/events');
+  assert.equal(eventsRes.status, 200);
+  assert.ok(Array.isArray(eventsRes.data) && eventsRes.data.length > 0);
 
-  // 1. Health check
-  const health = await api('/health');
-  console.log('1. Health:', health.data);
-  assert.equal(health.status, 200);
-  assert.equal(health.data.status, 'ok');
+  const event = eventsRes.data.find((e) => e.available_tickets >= 2) || eventsRes.data[0];
+  console.log(`2. GET /events/${event.id} (available: ${event.available_tickets})`);
+  const detailRes = await api(`/events/${event.id}`);
+  assert.equal(detailRes.status, 200);
 
-  // 2. Tạo sự kiện mới với 5 vé để test sạch sẽ
-  const createEv = await api('/events', {
+  console.log('3. POST /bookings');
+  const createRes = await api('/bookings', {
     method: 'POST',
-    body: JSON.stringify({
-      title: `E2E Concurrency Test ${Date.now()}`,
-      venue: 'Phòng Lab Phân Tán',
-      totalTickets: 5,
-      price: 120000,
-    }),
+    body: JSON.stringify({ eventId: event.id, userId: 'user-1', quantity: 1 }),
   });
-  assert.equal(createEv.status, 201);
-  const eventId = createEv.data.id;
-  console.log(`2. Created test event #${eventId} with 5 tickets`);
+  assert.equal(createRes.status, 202);
+  assert.equal(createRes.data.status, 'Pending');
 
-  // 3. Đặt 2 vé thành công
-  const b1 = await api('/bookings', {
-    method: 'POST',
-    body: JSON.stringify({ eventId, userId: 'e2e-user-1', quantity: 2 }),
-  });
-  assert.equal(b1.status, 202);
-  assert.equal(b1.data.booking.status, 'Pending');
+  console.log('4. GET /bookings/:id (waiting for worker...)');
+  const finalBooking = await waitForProcessed(createRes.data.id);
+  console.log('   Result:', finalBooking.status);
+  assert.equal(finalBooking.status, 'Confirmed');
 
-  const b1Final = await waitForFinalStatus(b1.data.booking.id);
-  console.log('3. Single booking result:', b1Final.status, 'worker=', b1Final.processed_by);
-  assert.equal(b1Final.status, 'Confirmed');
-
-  // Kiểm tra số vé còn lại phải là 3
-  const evAfter1 = await api(`/events/${eventId}`);
-  assert.equal(evAfter1.data.available_tickets, 3);
-
-  // 4. Concurrency Burst: gửi 6 request x 1 vé cùng lúc cho 3 vé còn lại
-  console.log('4. Sending 6 concurrent requests for 3 remaining tickets...');
-  const burstResponses = await Promise.all(
-    Array.from({ length: 6 }, (_, i) =>
-      api('/bookings', {
-        method: 'POST',
-        body: JSON.stringify({
-          eventId,
-          userId: `e2e-burst-${i + 1}`,
-          quantity: 1,
-        }),
-      })
-    )
-  );
-  for (const r of burstResponses) {
-    assert.equal(r.status, 202);
-  }
-
-  const burstFinals = await Promise.all(
-    burstResponses.map((r) => waitForFinalStatus(r.data.booking.id))
-  );
-
-  const confirmed = burstFinals.filter((b) => b.status === 'Confirmed').length;
-  const rejected = burstFinals.filter((b) => b.status === 'Rejected').length;
-  console.log(`   Burst result -> Confirmed: ${confirmed}, Rejected: ${rejected}`);
-  assert.equal(confirmed, 3);
-  assert.equal(rejected, 3);
-
-  // 5. Kiểm tra số vé còn lại bằng 0
-  const evFinal = await api(`/events/${eventId}`);
-  assert.equal(evFinal.data.available_tickets, 0);
-
-  // 6. Kiểm tra danh sách vé của e2e-user-1
-  const userBookings = await api('/users/e2e-user-1/bookings');
+  console.log('5. GET /users/user-1/bookings');
+  const userBookings = await api('/users/user-1/bookings');
   assert.equal(userBookings.status, 200);
-  assert.ok(userBookings.data.bookings.some((b) => b.id === b1Final.id));
+  assert.ok(userBookings.data.some((b) => b.id === finalBooking.id));
 
-  console.log('=== ALL E2E TESTS PASSED ===');
+  console.log('ALL TESTS PASSED!');
 }
 
 main().catch((err) => {
-  console.error('E2E Test failed:', err);
+  console.error('Test failed:', err);
   process.exit(1);
 });

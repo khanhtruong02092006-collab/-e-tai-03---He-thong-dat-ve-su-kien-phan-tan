@@ -1,126 +1,33 @@
 import amqp from 'amqplib';
-import { config } from './config.js';
 
-export function createRabbitMQClient(options = {}) {
-  const url = options.url || config.rabbitmqUrl;
-  const exchange = options.exchange || config.rabbitmqExchange;
-  const queue = options.queue || config.rabbitmqQueue;
-  const routingKey = options.routingKey || config.rabbitmqRoutingKey;
-  const dlq = options.dlq || config.rabbitmqDlq;
-  const dlx = `${exchange}.dlx`;
+const RABBITMQ_URL = process.env.RABBITMQ_URL || 'amqp://guest:guest@localhost:5672';
+const QUEUE = process.env.RABBITMQ_QUEUE || 'booking_queue';
 
-  let connection = null;
-  let channel = null;
-  let connecting = null;
-  let closedIntentionally = false;
+let channel = null;
 
-  async function setupTopology(ch) {
-    await ch.assertExchange(dlx, 'direct', { durable: true });
-    await ch.assertQueue(dlq, { durable: true });
-    await ch.bindQueue(dlq, dlx, 'dlq');
-
-    await ch.assertExchange(exchange, 'direct', { durable: true });
-    await ch.assertQueue(queue, {
-      durable: true,
-      arguments: {
-        'x-dead-letter-exchange': dlx,
-        'x-dead-letter-routing-key': 'dlq',
-      },
-    });
-    await ch.bindQueue(queue, exchange, routingKey);
-  }
-
-  async function connectWithRetry(maxAttempts = 15, delayMs = 2000) {
-    if (channel) return channel;
-    if (connecting) return connecting;
-
-    connecting = (async () => {
-      let lastError;
-      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        try {
-          connection = await amqp.connect(url);
-          connection.on('error', (err) => {
-            console.error('[ticket-api][mq] Connection error:', err.message);
-          });
-          connection.on('close', () => {
-            channel = null;
-            connection = null;
-            if (!closedIntentionally) {
-              console.warn('[ticket-api][mq] Connection closed. Will reconnect on next demand.');
-              setTimeout(() => {
-                connectWithRetry(5, 2000).catch(() => {});
-              }, 2000);
-            }
-          });
-
-          channel = await connection.createConfirmChannel();
-          await setupTopology(channel);
-          console.log(`[ticket-api][mq] Connected to RabbitMQ (queue: ${queue})`);
-          return channel;
-        } catch (err) {
-          lastError = err;
-          console.warn(
-            `[ticket-api][mq] Attempt ${attempt}/${maxAttempts} failed: ${err.message}`
-          );
-          if (attempt < maxAttempts) {
-            await new Promise((r) => setTimeout(r, delayMs));
-          }
-        }
-      }
-      throw lastError;
-    })();
-
+export async function connectRabbitMQ(retries = 15) {
+  for (let i = 1; i <= retries; i++) {
     try {
-      return await connecting;
-    } finally {
-      connecting = null;
+      const conn = await amqp.connect(RABBITMQ_URL);
+      conn.on('close', () => {
+        channel = null;
+      });
+      channel = await conn.createChannel();
+      await channel.assertQueue(QUEUE, { durable: true });
+      console.log(`[ticket-api] Connected to RabbitMQ (queue: ${QUEUE})`);
+      return;
+    } catch (err) {
+      console.log(`[ticket-api] Waiting for RabbitMQ (${i}/${retries})...`);
+      if (i === retries) throw err;
+      await new Promise((r) => setTimeout(r, 2000));
     }
   }
+}
 
-  async function publishBookingRequest(payload) {
-    const ch = await connectWithRetry(3, 500);
-    const body = Buffer.from(JSON.stringify(payload));
-
-    return new Promise((resolve, reject) => {
-      ch.publish(
-        exchange,
-        routingKey,
-        body,
-        {
-          persistent: true,
-          contentType: 'application/json',
-          messageId: payload.bookingId,
-          timestamp: Date.now(),
-        },
-        (err) => {
-          if (err) return reject(err);
-          resolve(true);
-        }
-      );
-    });
+export async function publishBooking(payload) {
+  if (!channel) {
+    await connectRabbitMQ(3);
   }
-
-  function isConnected() {
-    return Boolean(connection && channel);
-  }
-
-  async function close() {
-    closedIntentionally = true;
-    try {
-      if (channel) await channel.close();
-      if (connection) await connection.close();
-    } catch {
-      // ignore close errors during shutdown
-    } finally {
-      channel = null;
-      connection = null;
-    }
-  }
-
-  return {
-    connect: connectWithRetry,
-    publishBookingRequest,
-    isConnected,
-    close,
-  };
+  const buffer = Buffer.from(JSON.stringify(payload));
+  channel.sendToQueue(QUEUE, buffer, { persistent: true });
 }

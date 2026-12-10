@@ -1,29 +1,21 @@
 import pg from 'pg';
-import { config } from './config.js';
 
-const { Pool } = pg;
+const DATABASE_URL =
+  process.env.DATABASE_URL ||
+  'postgresql://ticket_user:ticket_pass@localhost:5432/ticket_db';
 
-export function createDb(databaseUrl = config.databaseUrl) {
-  const pool = new Pool({
-    connectionString: databaseUrl,
-    max: 20,
-    idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 5000,
-  });
+export const pool = new pg.Pool({ connectionString: DATABASE_URL });
 
-  pool.on('error', (err) => {
-    console.error('[ticket-api][db] Unexpected pool error:', err.message);
-  });
-
-  return {
-    pool,
-    query: (text, params) => pool.query(text, params),
-    async ping() {
+export async function waitForDb(retries = 15) {
+  for (let i = 1; i <= retries; i++) {
+    try {
       await pool.query('SELECT 1');
-      return true;
-    },
-    async close() {
-      await pool.end();
-    },
-  };
+      console.log('[ticket-api] Connected to PostgreSQL');
+      return;
+    } catch (err) {
+      console.log(`[ticket-api] Waiting for PostgreSQL (${i}/${retries})...`);
+      if (i === retries) throw err;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
 }

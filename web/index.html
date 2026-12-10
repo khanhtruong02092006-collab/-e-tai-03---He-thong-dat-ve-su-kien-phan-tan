@@ -3,119 +3,61 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Hệ thống Đặt vé Sự kiện Phân tán — Đề tài 03</title>
+    <title>Hệ thống Đặt vé Sự kiện Phân tán</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <header class="topbar">
-      <div class="container topbar-inner">
-        <div>
-          <h1>Hệ thống Đặt vé Sự kiện Phân tán</h1>
-          <p class="subtitle">
-            Client &rarr; Ticket API &rarr; RabbitMQ &rarr; Booking Worker &rarr; PostgreSQL
-          </p>
-        </div>
-        <div class="health-box">
-          <span id="healthBadge" class="badge badge-pending">Đang kiểm tra kết nối...</span>
-          <a href="http://localhost:15672" target="_blank" rel="noreferrer" class="btn btn-ghost">
-            RabbitMQ UI
-          </a>
-        </div>
+    <header class="header">
+      <div class="container">
+        <h1>Hệ thống Đặt vé Sự kiện</h1>
       </div>
     </header>
 
-    <main class="container grid-layout">
-      <!-- Thanh điều khiển người dùng & kiểm thử -->
-      <section class="card control-bar full-span">
-        <div class="control-group">
-          <label for="userIdInput">Người đặt vé (<code>userId</code>):</label>
+    <main class="container">
+      <section class="toolbar card">
+        <div class="field">
+          <label for="userIdInput">Người dùng:</label>
           <input id="userIdInput" type="text" value="user-1" placeholder="VD: user-1" />
-          <select id="userPresetSelect" aria-label="Chọn nhanh user">
-            <option value="user-1">user-1 (Nguyễn Văn An)</option>
-            <option value="user-2">user-2 (Trần Thị Bình)</option>
-            <option value="user-3">user-3 (Lê Hoàng Cường)</option>
-          </select>
-          <button id="refreshAllBtn" class="btn btn-secondary">Làm mới dữ liệu</button>
+          <button id="refreshBtn" class="btn btn-secondary">Tải lại</button>
         </div>
 
-        <div class="control-group">
-          <label for="bookingLookupInput">Tra cứu nhanh Booking ID:</label>
-          <input id="bookingLookupInput" type="text" placeholder="Nhập UUID booking..." />
-          <button id="lookupBookingBtn" class="btn btn-secondary">Tra cứu</button>
+        <div class="field">
+          <input id="lookupInput" type="text" placeholder="Nhập mã đặt vé (UUID)..." />
+          <button id="lookupBtn" class="btn btn-secondary">Tra cứu</button>
         </div>
       </section>
 
-      <!-- Danh sách sự kiện -->
-      <section class="card">
-        <div class="section-header">
-          <h2>Danh sách sự kiện</h2>
-          <span id="eventCount" class="muted">0 sự kiện</span>
-        </div>
-        <div id="eventsList" class="events-list">
-          <p class="muted">Đang tải danh sách sự kiện...</p>
-        </div>
-      </section>
-
-      <!-- Theo dõi trạng thái đặt vé + Demo tranh chấp đồng thời -->
-      <div class="side-column">
+      <div class="layout">
         <section class="card">
-          <div class="section-header">
-            <h2>Theo dõi xử lý bất đồng bộ</h2>
-          </div>
-          <div id="liveTracker" class="tracker-empty">
-            Chưa có yêu cầu nào đang theo dõi. Hãy đặt vé hoặc nhập Booking ID để theo dõi chuyển đổi trạng thái
-            <code>Pending &rarr; Confirmed / Rejected</code>.
-          </div>
+          <h2>Danh sách sự kiện</h2>
+          <div id="eventsList" class="events-list">Đang tải...</div>
         </section>
 
         <section class="card">
-          <div class="section-header">
-            <h2>Kiểm thử đồng thời (Race Condition)</h2>
+          <h2>Trạng thái yêu cầu đặt vé</h2>
+          <div id="bookingStatus" class="muted">
+            Chọn sự kiện để đặt vé hoặc nhập mã đặt vé để kiểm tra trạng thái.
           </div>
-          <p class="muted small">
-            Gửi đồng loạt nhiều yêu cầu đặt vé cùng lúc qua <code>POST /bookings</code> để kiểm tra Worker + PostgreSQL row lock chống bán vượt quá số vé.
-          </p>
-          <div class="burst-form">
-            <label>
-              Sự kiện:
-              <select id="burstEventSelect"></select>
-            </label>
-            <label>
-              Số request đồng thời:
-              <input id="burstCountInput" type="number" min="2" max="30" value="8" />
-            </label>
-            <label>
-              Số vé / request:
-              <input id="burstQtyInput" type="number" min="1" max="10" value="1" />
-            </label>
-            <button id="runBurstBtn" class="btn btn-warning">Chạy Burst Test</button>
-          </div>
-          <div id="burstResults" class="burst-results"></div>
         </section>
       </div>
 
-      <!-- Danh sách vé của người dùng -->
-      <section class="card full-span">
-        <div class="section-header">
-          <h2>Lịch sử đặt vé của <span id="activeUserLabel">user-1</span></h2>
-          <span id="userBookingCount" class="muted">0 yêu cầu</span>
-        </div>
+      <section class="card">
+        <h2>Danh sách vé của <span id="currentUserLabel">user-1</span></h2>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Booking ID</th>
+                <th>Mã đặt vé</th>
                 <th>Sự kiện</th>
-                <th>SL</th>
+                <th>Số lượng</th>
                 <th>Trạng thái</th>
-                <th>Worker xử lý</th>
-                <th>Ghi chú / Lý do</th>
-                <th>Thời gian tạo</th>
+                <th>Ghi chú</th>
+                <th>Thời gian</th>
               </tr>
             </thead>
-            <tbody id="userBookingsBody">
+            <tbody id="bookingsBody">
               <tr>
-                <td colspan="7" class="muted">Đang tải dữ liệu...</td>
+                <td colspan="6" class="muted">Đang tải...</td>
               </tr>
             </tbody>
           </table>
