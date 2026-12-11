@@ -5,6 +5,7 @@ const DATABASE_URL =
   'postgresql://ticket_user:ticket_pass@localhost:5432/ticket_db';
 
 export const pool = new pg.Pool({ connectionString: DATABASE_URL });
+pool.on('error', (err) => console.error('[ticket-api] PostgreSQL pool error:', err.message));
 
 export async function waitForDb(retries = 15) {
   for (let i = 1; i <= retries; i++) {

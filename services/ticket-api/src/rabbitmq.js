@@ -9,6 +9,7 @@ export async function connectRabbitMQ(retries = 15) {
   for (let i = 1; i <= retries; i++) {
     try {
       const conn = await amqp.connect(RABBITMQ_URL);
+      conn.on('error', (err) => console.error('[ticket-api] RabbitMQ error:', err.message));
       conn.on('close', () => {
         channel = null;
       });

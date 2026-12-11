@@ -9,6 +9,7 @@ const QUEUE = process.env.RABBITMQ_QUEUE || 'booking_queue';
 const WORKER_DELAY_MS = Number(process.env.WORKER_DELAY_MS ?? 800);
 
 const pool = new pg.Pool({ connectionString: DATABASE_URL });
+pool.on('error', (err) => console.error('[worker] PostgreSQL pool error:', err.message));
 
 async function processBooking(bookingId) {
   if (WORKER_DELAY_MS > 0) {
@@ -100,6 +101,8 @@ async function start() {
   for (let i = 1; i <= 15; i++) {
     try {
       const conn = await amqp.connect(RABBITMQ_URL);
+      conn.on('error', (err) => console.error('[worker] RabbitMQ error:', err.message));
+      conn.on('close', () => process.exit(1));
       const channel = await conn.createChannel();
       await channel.assertQueue(QUEUE, { durable: true });
       await channel.prefetch(1);

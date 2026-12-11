@@ -31,9 +31,9 @@ CREATE TABLE IF NOT EXISTS bookings (
 CREATE INDEX IF NOT EXISTS idx_bookings_user_id ON bookings(user_id, created_at DESC);
 
 INSERT INTO users (id, name, email) VALUES
-    ('user-1', 'Nguyễn Văn An', 'an.nguyen@example.com'),
-    ('user-2', 'Trần Thị Bình', 'binh.tran@example.com'),
-    ('user-3', 'Lê Hoàng Cường', 'cuong.le@example.com')
+    ('user-1', 'Nguyễn Văn A', 'an.nguyen@example.com'),
+    ('user-2', 'Nguyễn Văn B', 'binh.tran@example.com'),
+    ('user-3', 'Nguyễn Văn C', 'cuong.le@example.com')
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO events (id, title, description, venue, event_date, total_tickets, available_tickets, price) VALUES
